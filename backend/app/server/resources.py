@@ -1286,7 +1286,8 @@ class ResourceManager:
             chosen_model = str(model or (spec.get("variant") if has_variants else ""))
             weights_ready = self.is_model_ready(base_id, chosen_model if has_variants else None)
             ready = bool(ff and fp) and not missing_pkgs and weights_ready
-            if provider_id == "voxcpm" and not ready and bool(ff and fp):
+            requested_device = str(sel.get("device") or "").strip()
+            if provider_id == "voxcpm" and requested_device in {"", "auto"} and not ready and bool(ff and fp):
                 mlx_available = any(d.get("id") == "mlx" and d.get("available") for d in self.detect_compute_devices())
                 if mlx_available and not self._missing_groups_for_provider("voxcpm_mlx") and self.is_model_ready("voxcpm_mlx"):
                     ready = True
@@ -1564,7 +1565,7 @@ class ResourceManager:
 
     def selections_for_document(self, document: dict[str, Any]) -> list[dict[str, Any]]:
         selections: list[dict[str, Any]] = []
-        seen: set[tuple[str, str | None, str]] = set()
+        seen: set[tuple[str, str | None, str, str]] = set()
         nodes = document.get("nodes", [])
         nodes_by_id = {n.get("id"): n for n in nodes if isinstance(n, dict)}
         input_schemas = {
@@ -1582,16 +1583,22 @@ class ResourceManager:
                 if align_lang not in {"zh", "en"}:
                     continue
             provider_kind = "image" if ntype == "youdub.translateCover" else "llm" if ntype == "youdub.translate" else ""
-            if pid == "voxcpm" and provider.get("device") == "mlx":
-                pid = "voxcpm_mlx"
+            raw_device = str(provider.get("device") or "").strip()
+            explicit_device = ""
+            if pid == "voxcpm":
+                if raw_device == "mlx":
+                    pid = "voxcpm_mlx"
+                elif raw_device and raw_device != "auto":
+                    explicit_device = raw_device
             model = provider.get("model")
-            key = (pid, str(model) if model else None, provider_kind)
+            key = (pid, str(model) if model else None, provider_kind, explicit_device)
             if pid and key not in seen:
                 seen.add(key)
                 selections.append({
                     "providerId": pid,
                     **({"model": model} if model else {}),
                     **({"providerKind": provider_kind} if provider_kind else {}),
+                    **({"device": explicit_device} if explicit_device else {}),
                 })
             if ntype == "youdub.translateCover":
                 nid = node.get("id")

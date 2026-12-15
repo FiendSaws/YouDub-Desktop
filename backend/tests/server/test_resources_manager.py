@@ -788,12 +788,38 @@ def test_voxcpm_mlx_platform_visibility_and_workflow_routing(tmp_path, monkeypat
     assert synth_provider["ready"] is True
     assert synth_provider["models"][0]["devices"] == ["mlx"]
 
-    doc = {
-        "nodes": [
-            {"id": "s", "type": "youdub.synthesize", "provider": {"id": "voxcpm", "model": "VoxCPM2", "device": "mlx"}},
-        ],
-        "inputs": [],
-        "edges": [],
-    }
-    sels = rm.selections_for_document(doc)
-    assert sels == [{"providerId": "voxcpm_mlx", "model": "VoxCPM2"}]
+    # Document preflight maps explicit device="mlx" to voxcpm_mlx, allows MLX fallback
+    # only for automatic device selection, and keeps explicit cpu/mps requiring PyTorch VoxCPM2.
+    monkeypatch.setattr(rm, "resolve_ffmpeg", lambda: ("/usr/bin/ffmpeg", "/usr/bin/ffprobe"))
+    monkeypatch.setattr(rm, "resolve_ffmpeg_with_source", lambda: ("/usr/bin/ffmpeg", "/usr/bin/ffprobe", "system"))
+    monkeypatch.setattr(rm, "compute_python", lambda: "/venv/bin/python")
+    monkeypatch.setattr(rm, "compute_accelerator_status", lambda: {"installed": True, "detail": "Backend: mps"})
+    monkeypatch.setattr(
+        rm,
+        "_probe_python_env",
+        lambda _py: {"soundfile": "1", "numpy": "1", "mlx": "1", "mlx-audio": "0.6.11"},
+    )
+
+    def _doc_for_device(device: str):
+        return {
+            "nodes": [
+                {"id": "s", "type": "youdub.synthesize", "provider": {"id": "voxcpm", "model": "VoxCPM2", "device": device}},
+            ],
+            "inputs": [],
+            "edges": [],
+        }
+
+    assert rm.selections_for_document(_doc_for_device("mlx")) == [{"providerId": "voxcpm_mlx", "model": "VoxCPM2"}]
+    assert rm.check_document(_doc_for_device("mlx"))["status"] == "ready"
+    assert rm.check_document(_doc_for_device("auto"))["status"] == "ready"
+
+    explicit_mps_sels = rm.selections_for_document(_doc_for_device("mps"))
+    assert explicit_mps_sels == [{"providerId": "voxcpm", "model": "VoxCPM2", "device": "mps"}]
+    mps_check = rm.check_document(_doc_for_device("mps"))
+    assert mps_check["status"] == "missing"
+    assert mps_check["requirements"][0]["ready"] is False
+    assert mps_check["requirements"][0]["downloadId"] == "voxcpm"
+
+    cpu_check = rm.check_document(_doc_for_device("cpu"))
+    assert cpu_check["status"] == "missing"
+    assert cpu_check["requirements"][0]["ready"] is False
