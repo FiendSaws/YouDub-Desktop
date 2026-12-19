@@ -406,6 +406,22 @@ const EXTRA_PRESETS: LLMPreset[] = [
     requires_api_key: true,
   },
   {
+    id: 'bf16',
+    name: 'bf16.ai',
+    protocol: 'openai',
+    base_url: 'https://api.bf16.ai/v1',
+    default_model: 'deepseek/deepseek-v4.1-flash-uncensored',
+    models: [
+      'deepseek/deepseek-v4.1-flash-uncensored',
+      'deepseek/deepseek-v4.1-flash-uncensored-fast',
+      'qwen/qwen4-35b-a3b-uncensored',
+      'zai-org/glm-5.3-flash-uncensored',
+      'zai-org/glm-5.3-uncensored',
+      'moonshotai/kimi-k3.1-pro-uncensored',
+    ],
+    requires_api_key: true,
+  },
+  {
     id: 'anthropic',
     name: 'Anthropic',
     protocol: 'anthropic',

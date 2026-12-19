@@ -61,6 +61,23 @@ const modelbestPreset = {
   requires_api_key: true,
 }
 
+const bf16Preset = {
+  id: 'bf16',
+  name: 'bf16.ai',
+  protocol: 'openai',
+  base_url: 'https://api.bf16.ai/v1',
+  default_model: 'deepseek/deepseek-v4.1-flash-uncensored',
+  models: [
+    'deepseek/deepseek-v4.1-flash-uncensored',
+    'deepseek/deepseek-v4.1-flash-uncensored-fast',
+    'qwen/qwen4-35b-a3b-uncensored',
+    'zai-org/glm-5.3-flash-uncensored',
+    'zai-org/glm-5.3-uncensored',
+    'moonshotai/kimi-k3.1-pro-uncensored',
+  ],
+  requires_api_key: true,
+}
+
 function mountModal(initialTab: SettingsTab = 'general', initialProviders: LLMProviderView[] = [openaiProvider], presets: typeof defaultPresets = defaultPresets) {
   const settings = {
     ui_language: 'zh',
@@ -270,6 +287,57 @@ it('uses the server-provided ModelBest preset and hides the newcomer hint for Cu
   await user.click(await screen.findByRole('menuitem', { name: 'Custom' }))
   expect(screen.getByLabelText('服务地址 (Base URL)')).toHaveValue('')
   expect(screen.queryByText(/已预填服务地址和推荐模型/)).not.toBeInTheDocument()
+})
+
+it('offers the bf16.ai preset (also when the server omits it) with pre-filled Base URL, verified models, and a newcomer hint', async () => {
+  mountModal('llm')
+  const user = userEvent.setup()
+  expect(await screen.findByRole('button', { name: /OpenAI/ })).toBeInTheDocument()
+
+  await user.click(screen.getByLabelText('服务预设'))
+  await user.click(await screen.findByRole('menuitem', { name: 'bf16.ai' }))
+  await user.click(screen.getByRole('button', { name: '添加服务商' }))
+
+  expect(screen.getByLabelText('名称')).toHaveValue('bf16.ai')
+  expect(screen.getByLabelText('服务地址 (Base URL)')).toHaveValue('https://api.bf16.ai/v1')
+  expect(screen.getByLabelText('默认模型')).toHaveValue('deepseek/deepseek-v4.1-flash-uncensored')
+  expect(screen.getByText(/已预填服务地址和推荐模型/)).toBeInTheDocument()
+  for (const model of bf16Preset.models) {
+    expect(screen.getByRole('button', { name: model })).toBeInTheDocument()
+  }
+})
+
+it('uses the server-provided bf16.ai preset, allows selecting another model, saves it, and keeps image presets LLM-free', async () => {
+  const { request } = mountModal('llm', [openaiProvider], [...defaultPresets, bf16Preset])
+  const user = userEvent.setup()
+  expect(await screen.findByRole('button', { name: /OpenAI/ })).toBeInTheDocument()
+
+  await user.click(screen.getByLabelText('服务预设'))
+  await user.click(await screen.findByRole('menuitem', { name: 'bf16.ai' }))
+  await user.click(screen.getByRole('button', { name: '添加服务商' }))
+
+  await user.click(screen.getByRole('button', { name: 'qwen/qwen4-35b-a3b-uncensored' }))
+  expect(screen.getByLabelText('默认模型')).toHaveValue('qwen/qwen4-35b-a3b-uncensored')
+
+  await user.type(screen.getByLabelText('API Key'), 'sk-bf16-test')
+  await user.click(screen.getByRole('button', { name: '保存' }))
+  await waitFor(() => {
+    const putCall = request.mock.calls.find(([p, init]) => p === '/api/llm/providers/bf16' && init?.method === 'PUT')
+    expect(putCall).toBeDefined()
+    expect(JSON.parse(String(putCall![1]!.body))).toMatchObject({
+      name: 'bf16.ai',
+      protocol: 'openai',
+      preset: 'bf16',
+      base_url: 'https://api.bf16.ai/v1',
+      default_model: 'qwen/qwen4-35b-a3b-uncensored',
+      models: bf16Preset.models,
+      api_key: 'sk-bf16-test',
+      enabled: true,
+    })
+  })
+
+  await user.click(screen.getByLabelText('封面生图'))
+  expect(screen.queryByRole('menuitem', { name: 'bf16.ai' })).not.toBeInTheDocument()
 })
 
 it('renders desktop version & update controls in the General tab across check, progress, ready, and error states', async () => {

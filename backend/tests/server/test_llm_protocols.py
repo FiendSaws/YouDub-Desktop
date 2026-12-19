@@ -100,6 +100,113 @@ async def test_modelbest_preset_probe_uses_openai_chat_completions():
     assert seen[0][1]["model"] == "MiniCPM5-2B"
 
 
+def test_bf16_preset_is_openai_compatible_and_prefilled():
+    preset = PRESETS["bf16"]
+    assert preset["id"] == "bf16"
+    assert preset["name"] == "bf16.ai"
+    assert preset["protocol"] == "openai"
+    assert preset["base_url"] == "https://api.bf16.ai/v1"
+    assert preset["default_model"] == "deepseek/deepseek-v4.1-flash-uncensored"
+    assert preset["models"] == [
+        "deepseek/deepseek-v4.1-flash-uncensored",
+        "deepseek/deepseek-v4.1-flash-uncensored-fast",
+        "qwen/qwen4-35b-a3b-uncensored",
+        "zai-org/glm-5.3-flash-uncensored",
+        "zai-org/glm-5.3-uncensored",
+        "moonshotai/kimi-k3.1-pro-uncensored",
+    ]
+    assert preset["default_model"] in preset["models"]
+    assert preset["requires_api_key"] is True
+
+
+@pytest.mark.anyio
+async def test_bf16_preset_probe_and_discover_use_openai_protocol_without_openrouter_headers():
+    preset = PRESETS["bf16"]
+    seen: list[tuple[str, str, dict[str, str], dict | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode()) if request.content else None
+        seen.append((request.method, str(request.url), dict(request.headers), body))
+        assert request.headers["authorization"] == "Bearer bf16-key"
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json={"data": [{"id": model_id} for model_id in preset["models"]]},
+            )
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+
+    provider = LLMProviderConfig(
+        id="bf16-1",
+        name=preset["name"],
+        protocol=preset["protocol"],
+        preset=preset["id"],
+        base_url=preset["base_url"],
+        default_model=preset["default_model"],
+    )
+    transport = httpx.MockTransport(handler)
+    discovered = await discover_models(provider, "bf16-key", transport=transport)
+    assert discovered == sorted(preset["models"])
+
+    probe = await probe_connection(provider, "bf16-key", transport=transport)
+    assert probe["ok"] is True
+    assert probe["model"] == "deepseek/deepseek-v4.1-flash-uncensored"
+
+    assert seen[0][0] == "GET"
+    assert seen[0][1] == "https://api.bf16.ai/v1/models"
+    assert seen[1][0] == "POST"
+    assert seen[1][1] == "https://api.bf16.ai/v1/chat/completions"
+    assert seen[1][3] is not None
+    assert seen[1][3]["model"] == "deepseek/deepseek-v4.1-flash-uncensored"
+    for _, _, headers, _ in seen:
+        assert "http-referer" not in headers
+        assert "x-title" not in headers
+
+
+@pytest.mark.anyio
+async def test_bf16_preset_translates_transcript_via_openai_chat_completions(tmp_path):
+    preset = PRESETS["bf16"]
+    seen: list[tuple[str, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode())
+        seen.append((str(request.url), body))
+        assert request.headers["authorization"] == "Bearer bf16-key"
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": json.dumps({"zh": "你好，世界。"}, ensure_ascii=False)}}]},
+        )
+
+    provider = LLMProviderConfig(
+        id="bf16",
+        name=preset["name"],
+        protocol=preset["protocol"],
+        preset=preset["id"],
+        base_url=preset["base_url"],
+        default_model=preset["default_model"],
+        models=list(preset["models"]),
+    )
+    result = await translate_transcript(
+        {
+            "detected_language": "en",
+            "segments": [{"id": "segment-000001", "start_ms": 0, "end_ms": 1000, "text": "Hello world."}],
+        },
+        source_language="en",
+        target_language="zh",
+        provider=provider,
+        api_key="bf16-key",
+        checkpoint_root=tmp_path,
+        transport=httpx.MockTransport(handler),
+    )
+    assert result == {
+        "source_language": "en",
+        "target_language": "zh",
+        "segments": [{"segment_id": "segment-000001", "text": "你好，世界。"}],
+    }
+    assert seen[0][0] == "https://api.bf16.ai/v1/chat/completions"
+    assert seen[0][1]["model"] == "deepseek/deepseek-v4.1-flash-uncensored"
+    assert seen[0][1]["response_format"] == {"type": "json_object"}
+
+
 @pytest.mark.anyio
 async def test_translate_rolling_context_and_checkpoint_resume(tmp_path, monkeypatch):
     async def _fast_sleep(_delay: float) -> None:

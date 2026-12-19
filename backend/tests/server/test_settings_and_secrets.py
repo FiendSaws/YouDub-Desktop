@@ -155,7 +155,7 @@ def test_local_lmstudio_and_loopback_providers_do_not_require_api_key_and_active
     with TestClient(app) as client:
         client.post("/api/setup", json={"action": "configure", "path": str(tmp_path / "ws1")})
         presets = {p["id"] for p in client.get("/api/llm/presets").json()["items"]}
-        assert {"lmstudio", "dashscope", "zhipu", "moonshot", "modelbest", "ollama"} <= presets
+        assert {"lmstudio", "dashscope", "zhipu", "moonshot", "modelbest", "bf16", "ollama"} <= presets
 
         monkeypatch.setattr(app.state.runner, "has_active_runs", lambda: True)
         blocked = client.patch("/api/settings", json={"data_dir": str(tmp_path / "ws2")})
@@ -196,3 +196,51 @@ def test_youtube_cookies_stored_securely_and_never_exposed_in_settings_view(tmp_
         assert cleared.status_code == 200
         assert cleared.json()["has_youtube_cookies"] is False
         assert app.state.settings.secrets.get("youtube_cookies") == ""
+
+
+def test_bf16_llm_provider_crud_keeps_defaults_untouched(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    from backend.app.server.api import create_app
+
+    app = create_app(config_dir=tmp_path / "cfg")
+    with TestClient(app) as client:
+        presets = {p["id"]: p for p in client.get("/api/llm/presets").json()["items"]}
+        assert "bf16" in presets
+        bf16_preset = presets["bf16"]
+        assert bf16_preset["base_url"] == "https://api.bf16.ai/v1"
+        assert bf16_preset["protocol"] == "openai"
+        assert bf16_preset["requires_api_key"] is True
+
+        initial_llm = client.get("/api/llm/providers").json()["items"]
+        initial_image = client.get("/api/image/providers").json()["items"]
+        assert [item["id"] for item in initial_llm] == ["openai"]
+        assert [item["id"] for item in initial_image] == ["volcengine"]
+
+        saved = client.put(
+            "/api/llm/providers/bf16",
+            json={
+                "name": bf16_preset["name"],
+                "protocol": bf16_preset["protocol"],
+                "preset": bf16_preset["id"],
+                "base_url": bf16_preset["base_url"],
+                "default_model": bf16_preset["default_model"],
+                "models": bf16_preset["models"],
+                "enabled": True,
+                "api_key": "sk-bf16-test-secret",
+            },
+        )
+        assert saved.status_code == 200
+        body = saved.json()
+        assert body["id"] == "bf16"
+        assert body["preset"] == "bf16"
+        assert body["protocol"] == "openai"
+        assert body["base_url"] == "https://api.bf16.ai/v1"
+        assert body["default_model"] == "deepseek/deepseek-v4.1-flash-uncensored"
+        assert body["requiresApiKey"] is True
+        assert body["hasApiKey"] is True
+        assert body["available"] is True
+        assert app.state.settings.secrets.get("bf16") == "sk-bf16-test-secret"
+
+        providers = client.get("/api/llm/providers").json()["items"]
+        assert [item["id"] for item in providers] == ["openai", "bf16"]
+        assert [item["id"] for item in client.get("/api/image/providers").json()["items"]] == ["volcengine"]
